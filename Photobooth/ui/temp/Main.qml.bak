@@ -1,0 +1,2399 @@
+import QtQuick
+import QtQuick.Controls
+import Countdown 1.0
+import QtQuick.VirtualKeyboard
+import QtMultimedia
+import Photobooth
+import SubjectFrameInput 1.0
+import PhotoSlotModel 1.0
+import SystemConst 1.0
+import ImageProcessor 1.0
+import QtQuick.Layouts
+import FrameSyncManager 1.0
+import GetSettingManager 1.0
+
+Window {
+    id: root
+    visible: true
+    visibility: {
+        showFullScreen()
+    }
+
+    minimumHeight: 720
+    minimumWidth: 960
+    title: qsTr("Photobooth")
+
+    property int imagenumber: 0
+    property int framecut
+    property real basePrice: 0
+    property int quantity: 1
+    property real discountValue: 0
+    property string appliedVoucherCode: ""
+    property var currentVoucherInfo: null
+    property int paymentQuickPayment: 0
+    property var sessionPhotos: []
+    property var sessionVideos: []
+    property var selectedFrameData: null
+    property int selectedTopicId: -1
+    property int selectedFilterIndex: -1
+    property int selectScreenSeconds: GetSettingManager.currentSetting.system.timer.selectScreenSeconds !== 0 ? GetSettingManager.currentSetting.system.timer.selectScreenSeconds : 60
+    property int paymentWaitSeconds: GetSettingManager.currentSetting.system.timer.paymentWaitSeconds !== 0 ? GetSettingManager.currentSetting.system.timer.paymentWaitSeconds : 300
+    property int shotsFor4Cut: GetSettingManager.currentSetting.system.capture.shotsFor4Cut !== 0 ? GetSettingManager.currentSetting.system.capture.shotsFor4Cut : 6
+    property int shotsFor8Cut: GetSettingManager.currentSetting.system.capture.shotsFor8Cut !== 0 ? GetSettingManager.currentSetting.system.capture.shotsFor8Cut : 10
+    property int autoCaptureCountdown: GetSettingManager.currentSetting.system.capture.autoCaptureCountdown !== 0 ? GetSettingManager.currentSetting.system.capture.autoCaptureCountdown : 3
+    property int selectPhotoSeconds: GetSettingManager.currentSetting.system.timer.selectPhotoSeconds !== 0 ? GetSettingManager.currentSetting.system.timer.selectPhotoSeconds : 120
+    property int selectFilterSeconds: GetSettingManager.currentSetting.system.timer.selectFilterSeconds !== 0 ? GetSettingManager.currentSetting.system.timer.selectFilterSeconds : 120
+    property int previewSeconds: GetSettingManager.currentSetting.system.timer.previewSeconds !== 0 ? GetSettingManager.currentSetting.system.timer.previewSeconds : 60
+    property int shotsForMultiCut: GetSettingManager.currentSetting.system.capture.shotsForMultiCut || 6
+    property int requiredShots: framecut === 4 ? shotsFor4Cut : (framecut === 8 ? shotsFor8Cut : shotsForMultiCut)
+    property real photoRatio: PhotoSlotModel.photoAspectRatio(framecut)
+    property real captureHeight: UiScaler.dp(1080) * 354 / 530
+    property real pickCellHeight: UiScaler.dp(300) * 354 / 530
+
+
+    Component.onCompleted: {
+        UiScaler.windowWidth = width
+        UiScaler.windowHeight = height
+        UiScaler.calculateRatio()
+    }
+
+    onWidthChanged: {
+        UiScaler.windowWidth = width
+        UiScaler.calculateRatio()
+    }
+
+    onHeightChanged: {
+        UiScaler.windowHeight = height
+        UiScaler.calculateRatio()
+    }
+
+    Item {
+        id: previewParking
+        visible: false
+        width: UiScaler.dp(480); height: UiScaler.dp(720)
+
+        FrameRenderer {
+            id: finalPreviewFrame
+            width: parent ? parent.width : 0
+            height: parent ? parent.height : 0
+            slotModel: PhotoSlotModel
+            backgroundSource: root.selectedFrameData ? root.selectedFrameData.background : ""
+            overlaySource: root.selectedFrameData ? root.selectedFrameData.overlay : ""
+            slotsClickable: false
+        }
+    }
+
+    StackView {
+        id: stackscreen
+        anchors.fill: parent
+        initialItem: waitingUI
+
+        onCurrentItemChanged: {
+            if (!currentItem || !currentItem.hasPreviewHost)
+                finalPreviewFrame.parent = previewParking
+        }
+    }
+
+
+    Component {
+        id: waitingUI
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+
+            Rectangle {
+                id: waitingBackground
+                color: "#2E3348"
+                anchors.fill: parent
+                z:0
+            }
+
+            Component.onCompleted: {
+                camLocal.startCamera()
+                GetSettingManager.fetchSettings();
+                FrameSyncManager.syncAllFrames();
+                Network.checkInternetStatus();
+                listStatus.setProperty(0, "status", Network.status)
+                if (printer.isConnected) {
+                    listStatus.setProperty(3, "status", 1)
+                } else {
+                    listStatus.setProperty(3, "status", 2)
+                }
+                listStatus.setProperty(2, "status", GetSettingManager.settingApiStatus)
+            }
+
+            ListModel {
+                id: listStatus
+                ListElement {title: "Connecting Network"; status: 0}
+                ListElement {title: "Connecting Camera"; status: 0}
+                ListElement {title: "Connecting API"; status: 0}
+                ListElement {title: "Connecting Printer"; status: 0}
+            }
+
+            WaitingConnect {
+                id: waitingconnectlist
+
+                anchors.centerIn: parent
+                width: UiScaler.dp(parent.width * 0.6)
+                height: UiScaler.dp(parent.height * 0.5)
+
+                model: listStatus
+
+                Connections {
+                    target: waitingconnectlist
+
+                    function onAllConnected() {
+                        stackscreen.replace(startUI)
+                    }
+                }
+            }
+
+            Connections {
+                target: camLocal
+                function onConnectionStatusChanged() {
+                    listStatus.setProperty(1, "status", camLocal.connectionStatus)
+                }
+            }
+
+            Connections {
+                target: Network
+                function onStatusChanged() {
+                    listStatus.setProperty(0, "status", Network.status)
+                }
+            }
+
+            Connections {
+                target: printer
+                function onPrinterStatusChanged() {
+                    if (printer.isConnected) {
+                        listStatus.setProperty(3, "status", 1)
+                    } else {
+                        listStatus.setProperty(3, "status", 2)
+                    }
+                }
+            }
+
+            Connections {
+                target: GetSettingManager
+                function onSettingApiStatusChanged() {
+                    listStatus.setProperty(2, "status", GetSettingManager.settingApiStatus)
+                }
+            }
+
+
+            AppButton {
+                id: waitingUI_nextBtn
+                objectName: "waitingNextBtn"
+                basecolor: "transparent"
+                baseborderwidth: 0
+                basecontains: "transparent"
+                shadow: "transparent"
+                anchors.fill: parent
+                onClicked: {
+                    stackscreen.replace(startUI)
+                }
+                z: 1
+            }
+        }
+    }
+
+    Component {
+        id: startUI
+        Rectangle {
+            anchors.fill: parent
+            Background {
+                bsource: "../../assets/videos/background.mp4"
+                z: 0
+            }
+
+            Image {
+                id: logoImage
+                source: "../../assets/images/logoBeautyWorld.png"
+                z: 2
+                width: UiScaler.dp(600)
+                height: UiScaler.dp(200)
+                anchors {
+                    horizontalCenter: parent.horizontalCenter
+                    verticalCenterOffset: UiScaler.dp(300)
+                }
+            }
+
+            AppButton {
+                id: settingwindowHide
+                objectName: "hiddenSettingBtn"
+                width: 100
+                height: 50
+                text: "V1.0"
+                basetextcolor: "transparent"
+                basecolor: "transparent"
+                basecontains: "transparent"
+                bordercolor: "transparent"
+                shadow: "transparent"
+                textsize: UiScaler.sp(64)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    topMargin: UiScaler.dp(20)
+                    rightMargin: UiScaler.dp(40)
+                }
+
+                onClicked: {
+                    stackscreen.replace(settingUI)
+                }
+                z: 4
+                visible: true
+            }
+
+            AppButton {
+                id: startUI_startBtn
+                objectName: "startMainBtn"
+                textsize: 86
+                anchors.fill: parent
+                basecolor: "transparent"
+                basecontains: "transparent"
+                shadow: "transparent"
+                baseborderwidth: 0
+                baseradius: 0
+                onClicked: {
+                    stackscreen.replace(layoutUI)
+                    Countdown.startcount(root.selectScreenSeconds)
+                }
+                z: 2
+            }
+
+            Rectangle {
+                id: highlightText
+                width: parent.width
+                height: UiScaler.sp(85)
+                anchors {
+                    top: logoImage.bottom
+                    topMargin: -UiScaler.dp(33)
+                }
+                color: "transparent"
+                Text {
+                    id: firstLineText
+                    anchors {
+                        top: parent.top
+                        horizontalCenter: parent.horizontalCenter
+                    }
+                    font.family: FontConfig.robotoBold
+                    font.pixelSize: UiScaler.sp(36)
+                    text: "Keep today's memories"
+                    font.bold: true
+                    color: "#D83B91"
+                }
+                Text {
+                    id: secondLineText
+                    anchors {
+                        top: parent.top
+                        horizontalCenter: parent.horizontalCenter
+                        topMargin: UiScaler.dp(60)
+                    }
+                    font.family: FontConfig.robotoBold
+                    font.pixelSize: UiScaler.sp(28)
+                    text: "Create your own sticker photos with multiple frames"
+                    font.bold: true
+                    color: "#293A9D"
+                }
+            }
+
+            Rectangle {
+                id: startGuideLine
+                color: "transparent"
+                anchors {
+                    bottom: parent.bottom
+                    bottomMargin: UiScaler.dp(80)
+                    horizontalCenter: parent.horizontalCenter
+                }
+
+                Text {
+                    id: startGuideLineText
+                    anchors.centerIn: parent
+                    font.family: FontConfig.robotoBold
+                    font.pixelSize: UiScaler.sp(24)
+                    text: "Touch the screen to start"
+                    font.bold: true
+                    color: "white"
+                }
+                Image {
+                    anchors {
+                        left: startGuideLineText.right
+                        leftMargin: 10
+                        verticalCenter: startGuideLineText.verticalCenter
+                    }
+                    source: "../../assets/images/touchicon.png"
+                    width: UiScaler.dp(24)
+                    height: UiScaler.dp(26)
+                }
+
+                border.width: 1.5
+                border.color: "white"
+                width: UiScaler.dp(440)
+                height: UiScaler.dp(46)
+                radius: UiScaler.dp(220)
+                z: 2
+            }
+        }
+    }
+
+    Component {
+        id: settingUI
+        Rectangle {
+            anchors.fill: parent
+            AdminSetting {
+                id: adminsettingWindow
+
+                z: 2
+
+                onClicked: {
+                    stackscreen.replace(startUI)
+                }
+            }
+        }
+    }
+
+    Component {
+        id: layoutUI
+        Rectangle {
+            anchors.fill: parent
+            Background { bsource: "../../assets/images/normal_background.png" }
+
+            z: 0
+
+            AppButton {
+                id: layoutUI_previousBtn
+                objectName: "layoutBackBtn"
+                textsize: UiScaler.sp(18)
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                baseradius: width/2
+                sourceImage: "../../assets/images/backicon.png"
+                basecolor: "#66FFFFFF"
+                bordercolor: "white"
+                baseborderwidth: 1.5
+                shadow: "transparent"
+                anchors { left: parent.left; top: parent.top; leftMargin: UiScaler.dp(40); topMargin: UiScaler.dp(40) }
+                onClicked: stackscreen.replace(startUI)
+                z: 1
+            }
+
+            Clockcountdown {
+                id: layoutClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    stackscreen.replace(startUI)
+                }
+            }
+
+            Text {
+                id: layoutText
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Select frame cut"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                width: layoutText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: layoutText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: layoutText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            Item {
+                anchors.centerIn: parent
+                z: 2
+                AppButton {
+                    id: frame8cut
+                    objectName: "layoutBtn_8cut"
+                    width: UiScaler.dp(300); height: 3/2 * width; anchors.centerIn: parent;
+                    onClicked: {
+                        framecut = 8; basePrice = 40000; quantity = 1; discountValue = 0; appliedVoucherCode = ""; currentVoucherInfo = null; sessionPhotos = [];
+                        stackscreen.replace(subjectUI); Countdown.startcount(root.selectScreenSeconds);
+                    }
+                    basecolor: "transparent"
+                    bordercolor: "transparent"
+                    basecontains: "transparent"
+                    shadow: "transparent"
+                    imageheight: height
+                    imagewidth: width
+                    textbelow: "8-cut"; textbelowsize: UiScaler.sp(28); sourceImage: "../../assets/images/image_8cut.png"
+
+                    Text {
+                        text: "STRESS_8CUT"
+                        color: "transparent"
+                        anchors.centerIn: parent
+                    }
+                }
+
+                AppButton {
+                    id: frame4cut
+                    objectName: "layoutBtn_4cut"
+                    width: UiScaler.dp(300); height: 3/2 * width;
+                    anchors { top: frame8cut.top; right: frame8cut.left; rightMargin: 100 }
+                    basecolor: "transparent"
+                    bordercolor: "transparent"
+                    basecontains: "transparent"
+                    shadow: "transparent"
+                    onClicked: {
+                        framecut = 4; basePrice = 20000; quantity = 1; discountValue = 0; appliedVoucherCode = ""; currentVoucherInfo = null; sessionPhotos = [];
+                        root.quantity = 2;
+                        stackscreen.replace(subjectUI); Countdown.startcount(root.selectScreenSeconds);
+                    }
+                    imageheight: height
+                    imagewidth: width
+                    textbelow: "4-cut"; textbelowsize: UiScaler.sp(28); sourceImage: "../../assets/images/image_4cut.png"
+                }
+
+                AppButton {
+                    id: framemulticut
+                    objectName: "layoutBtn_multicut"
+                    width: UiScaler.dp(300); height: 3/2 * width;
+                    anchors { top: frame8cut.top; left: frame8cut.right; leftMargin: 100 }
+                    basecolor: "transparent"
+                    basecontains: "transparent"
+                    bordercolor: "transparent"
+                    shadow: "transparent"
+                    onClicked: {
+                        framecut = 9; basePrice = 80000; quantity = 1; discountValue = 0; appliedVoucherCode = ""; currentVoucherInfo = null; sessionPhotos = [];
+                        stackscreen.replace(subjectUI); Countdown.startcount(root.selectScreenSeconds);
+                    }
+                    imageheight: height
+                    imagewidth: width
+                    textbelow: "Multi-cut"; textbelowsize: UiScaler.sp(28); sourceImage: "../../assets/images/image_multicut.png"
+                }
+            }
+        }
+    }
+
+    Component {
+        id: subjectUI
+        Rectangle {
+            anchors.fill: parent
+            property var availableFrames: []
+            property var dynamicSubjectSources: []
+            property var dynamicSubjectNames: []
+
+            Component.onCompleted: {
+                var framesData = FrameSyncManager.getAvailableFrames(framecut);
+                var tempSources = [];
+                var tempNames = [];
+                var uniqueTopics = [];
+                var seenTopicIds = {};
+
+                for (var i = 0; i < framesData.length; i++) {
+                    var tid = framesData[i].topicId;
+                    if (!seenTopicIds[tid]) {
+                        seenTopicIds[tid] = true;
+
+                        tempSources.push(framesData[i].avatar);
+                        tempNames.push(framesData[i].topic);
+                        uniqueTopics.push(framesData[i]);
+                    }
+                }
+                availableFrames = uniqueTopics;
+                dynamicSubjectSources = tempSources;
+                dynamicSubjectNames = tempNames;
+            }
+            Background { bsource: "../../assets/images/normal_background.png" }
+
+            z: 0
+
+            property int framevisible
+
+            AppButton {
+                id: subject_backBtn
+                objectName: "subjectBackBtn"
+                textsize: UiScaler.sp(18)
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                baseradius: width/2
+                sourceImage: "../../assets/images/backicon.png"
+                basecolor: "#66FFFFFF"
+                bordercolor: "white"
+                baseborderwidth: 1.5
+                shadow: "transparent"
+                anchors { left: parent.left; top: parent.top; leftMargin: UiScaler.dp(40); topMargin: UiScaler.dp(40) }
+                onClicked: stackscreen.replace(layoutUI)
+                z: 1
+            }
+
+            Clockcountdown {
+                id: subjectClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    stackscreen.replace(startUI)
+                }
+            }
+
+            Text {
+                id: subjectText
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Select topic"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                width: subjectText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: subjectText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: subjectText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            SubjectFrame {
+                id: subjectContains
+                objectName: "topicListContainer"
+                framevisible: framecut
+                heightContainer: parent.height * 0.65
+                anchors.fill: parent
+                bordercolor: "white"
+                //Để test
+                modelnumber: parent.availableFrames.length
+                sourceSubject: parent.dynamicSubjectSources
+                textbelowSubject: parent.dynamicSubjectNames
+                //textbelowSubject: [SubjectFrameInput.subjectFrameData.filter(item => Number(item.framecut) === Number(framecut)).map(item => item.image)]
+                onClicked: function(index) {
+                    root.selectedTopicId = parent.availableFrames[index].topicId;
+                    stackscreen.replace(frameUI);
+                    Countdown.startcount(root.selectScreenSeconds);
+                }
+            }
+
+            Text {
+                text: "STRESS_TOPIC_1"
+                color: "transparent"
+                x: parent.width * 0.21
+                y: parent.height * 0.50
+                z: 99
+            }
+        }
+    }
+
+    Component {
+        id: frameUI
+        Rectangle {
+            anchors.fill: parent
+
+            property var availableFrames: []
+            property var dynamicFrameSources: []
+            property var dynamicFrameNames: []
+
+            Component.onCompleted: {
+                var allFramesData = FrameSyncManager.getAvailableFrames(framecut);
+                var filteredFrames = [];
+                var tempSources = [];
+                var tempNames = [];
+
+                for (var i = 0; i < allFramesData.length; i++) {
+                    if (allFramesData[i].topicId === root.selectedTopicId) {
+                        filteredFrames.push(allFramesData[i]);
+                        tempSources.push(allFramesData[i].subject);
+                        tempNames.push(allFramesData[i].frame);
+                    }
+                }
+                availableFrames = filteredFrames;
+                dynamicFrameSources = tempSources;
+                dynamicFrameNames = tempNames;
+            }
+
+            Background { bsource: "../../assets/images/normal_background.png" }
+
+            z: 0
+
+            property int framevisible
+
+            AppButton {
+                id: frame_backBtn
+                objectName: "frameBackBtn"
+                textsize: UiScaler.sp(18)
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                baseradius: width/2
+                sourceImage: "../../assets/images/backicon.png"
+                basecolor: "#66FFFFFF"
+                bordercolor: "white"
+                baseborderwidth: 1.5
+                shadow: "transparent"
+                anchors { left: parent.left; top: parent.top; leftMargin: UiScaler.dp(40); topMargin: UiScaler.dp(40) }
+                onClicked: stackscreen.replace(subjectUI)
+                z: 1
+            }
+
+            Clockcountdown {
+                id: frameClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    stackscreen.replace(startUI)
+                }
+            }
+
+            Text {
+                id: frameText
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Select your favorite frame"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                width: frameText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: frameText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: frameText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            SubjectFrame {
+                id: frameContains
+                objectName: "frameListContainer"
+                framevisible: framecut
+                heightContainer: parent.height * 0.65
+                anchors.fill: parent
+                bordercolor: "transparent"
+                modelnumber: parent.availableFrames.length
+                sourceSubject: parent.dynamicFrameSources
+                textbelowSubject: parent.dynamicFrameNames
+                //textbelowSubject: [SubjectFrameInput.subjectFrameData.filter(item => Number(item.framecut) === Number(framecut)).map(item => item.image)]
+                onClicked: function(index) {
+                    root.selectedFrameData = parent.availableFrames[index];
+                    stackscreen.replace(paymentUI);
+                    Countdown.startcount(root.paymentWaitSeconds);
+                }
+            }
+
+            Text {
+                text: "STRESS_FRAME_1"
+                color: "transparent"
+                // Điều chỉnh tọa độ x, y này sao cho nằm đúng giữa Frame đầu tiên
+                x: parent.width * 0.21
+                y: parent.height * 0.50
+                z: 99
+            }
+        }
+    }
+
+    Component {
+        id: paymentUI
+        Rectangle {
+            id: paymentRect
+            anchors.fill: parent
+            property bool voucherStartPending: false
+            property int voucherStartDelay: 4
+
+            Background { bsource: "../../assets/images/normal_background.png" }
+
+            z: 0
+
+            AppButton {
+                id: payment_backBtn
+                objectName: "paymentBackBtn"
+                textsize: UiScaler.sp(18)
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                baseradius: width/2
+                enabled: !paymentRect.voucherStartPending
+                sourceImage: "../../assets/images/backicon.png"
+                basecolor: "#66FFFFFF"
+                bordercolor: "white"
+                baseborderwidth: 1.5
+                shadow: "transparent"
+                anchors { left: parent.left; top: parent.top; leftMargin: UiScaler.dp(40); topMargin: UiScaler.dp(40) }
+                onClicked: {
+                    root.currentVoucherInfo = null
+                    root.discountValue = 0
+                    root.appliedVoucherCode = ""
+                    stackscreen.replace(frameUI)
+                }
+                z: 1
+            }
+
+            Clockcountdown {
+                id: paymentClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    if (paymentRect.voucherStartPending) {
+                        paymentRect.voucherStartPending = false
+                        shutterStartOverlay.visible = true
+                    } else {
+                        stackscreen.replace(startUI)
+                    }
+                }
+                z: 4
+            }
+
+            Text {
+                id: paymentText
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Order Confirmation and Payment"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                width: paymentText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: paymentText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: paymentText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            // Preview Frame
+            Rectangle {
+                id: previewscreen
+                width: root.width * 0.3
+                height: root.height * 0.65
+                radius: UiScaler.dp(25)
+                color: "#66FFFFFF"
+                border.color: "white"
+                border.width: UiScaler.dp(1)
+                anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: UiScaler.dp(100) }
+                z: 2
+
+                Image {
+                    anchors.centerIn: parent
+                    height: 0.8 * parent.height
+                    width: height * (implicitWidth / implicitHeight)
+                    fillMode: Image.PreserveAspectFit
+                    source: root.selectedFrameData ? root.selectedFrameData.subject : ""
+                }
+            }
+
+            // Information Box
+            Rectangle {
+                id: inforpayment
+                anchors { left: previewscreen.right; top: previewscreen.top; leftMargin: UiScaler.dp(80) }
+                width: root.width - previewscreen.width - UiScaler.dp(260)
+                height: previewscreen.height * 0.6
+                border.color: "white"; border.width: UiScaler.dp(1); radius: UiScaler.dp(25); color: "#66FFFFFF"
+                z: 2
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: UiScaler.dp(30)
+                    spacing: UiScaler.dp(10)
+
+                    // Invoice Data
+                    Column {
+                        width: parent.width; spacing: UiScaler.dp(15)
+
+                        RowLayout {
+                            width: parent.width
+                            height: UiScaler.dp(46)
+                            spacing: UiScaler.dp(20)
+
+                            Text {
+                                text: "Base Price:"
+                                font.family: FontConfig.robotoBold
+                                font.bold: true
+                                font.pixelSize: UiScaler.sp(24)
+                                color: "#293A9D"
+                            }
+
+                            Text {
+                                id: basePriceText
+                                text: paymentRect.formatPrice(root.basePrice) + " đ"
+                                font.family: FontConfig.robotoBold
+                                font.bold: true
+                                font.pixelSize: UiScaler.sp(30)
+                                color: "black"
+                                anchors.right: parent.right
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            height: UiScaler.dp(46)
+                            spacing: UiScaler.dp(20)
+
+                            Text {
+                                text: "Discount:"; font.family: FontConfig.robotoBold; font.bold: true; font.pixelSize: UiScaler.sp(24); color: "#293A9D"
+                            }
+
+                            Text {
+                                id: discountValueText
+                                text: paymentRect.formatPrice(root.discountValue) + " đ"
+                                font.family: FontConfig.robotoBold
+                                font.bold: true
+                                font.pixelSize: UiScaler.sp(30)
+                                color: "black"
+                                anchors.right: parent.right
+                            }
+                        }
+                    }
+
+                    Rectangle { width: parent.width; height: UiScaler.dp(1); color: "gray" }
+
+                    // Quantity Control
+                    RowLayout {
+                        width: parent.width; height: UiScaler.dp(60)
+
+                        Text { text: "Select Quantity:"; font.family: FontConfig.robotoBold; font.bold: true; font.pixelSize: 24; color: "#293A9D"
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        Row {
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: UiScaler.dp(2)
+                            anchors.right: inforpayment.right
+
+                            AppButton {
+                                id: decBtn
+                                objectName: "qtyDecreaseBtn"
+                                width: UiScaler.dp(80)
+                                height: UiScaler.dp(80)
+                                baseradius: UiScaler.dp(40)
+                                anchors.verticalCenter: parent.verticalCenter
+                                basecontains: "transparent"
+                                text: "-"; basetextcolor: "white"; shadow: "transparent"; textsize: 24; basecolor: "transparent"
+                                sourceImage: "../../assets/images/littleBtn.png"
+                                bordercolor: "transparent"
+                                onClicked: {
+                                    if((root.quantity > 2) && (framecut == 4)) {
+                                        root.quantity = root.quantity - 2;
+                                        root.discountValue = root.currentVoucherInfo ? (root.currentVoucherInfo.infor.discountPercent * (root.basePrice * root.quantity) / 100) : 0;
+                                    }
+
+                                    if((root.quantity > 1) && (framecut != 4)) { root.quantity--; root.discountValue = root.currentVoucherInfo ? (root.currentVoucherInfo.infor.discountPercent * (root.basePrice * root.quantity) / 100) : 0; }
+                                }
+                            }
+
+                            Rectangle {
+                                height: UiScaler.dp(50)
+                                width: UiScaler.dp(120)
+                                radius: UiScaler.dp(10)
+                                color: "white"
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.quantity
+                                    font {
+                                        family: FontConfig.robotoBold
+                                        bold: true
+                                        pixelSize: UiScaler.sp(24)
+                                    }
+                                    color: "black"
+                                }
+                            }
+
+                            AppButton {
+                                id: incBtn
+                                objectName: "qtyIncreaseBtn"
+                                width: UiScaler.dp(80)
+                                height: UiScaler.dp(80)
+                                baseradius: UiScaler.dp(40)
+                                basecontains: "transparent"
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "+"; basetextcolor: "white"; shadow: "transparent"; textsize: 24; basecolor: "transparent"
+                                sourceImage: "../../assets/images/littleBtn.png"
+                                bordercolor: "transparent"
+                                onClicked: {
+                                    if(framecut == 4) {
+                                        root.quantity = root.quantity + 2
+                                        root.discountValue = root.currentVoucherInfo ? (root.currentVoucherInfo.infor.discountPercent * (root.basePrice * root.quantity) / 100) : 0;
+                                    }
+
+                                    if(framecut != 4) {
+                                        root.quantity++; root.discountValue = root.currentVoucherInfo ? (root.currentVoucherInfo.infor.discountPercent * (root.basePrice * root.quantity) / 100) : 0;
+                                    }
+                                }
+                            }
+
+                        }
+                    }
+
+                    Rectangle { width: parent.width; height: UiScaler.dp(1); color: "gray" }
+
+                    RowLayout {
+                        width: parent.width
+                        height: UiScaler.dp(46)
+                        spacing: UiScaler.dp(20)
+
+                        Text {
+                            text: "Total:"; font.family: FontConfig.robotoBold; font.bold: true; font.pixelSize: UiScaler.sp(34); color: "#293A9D"
+                        }
+
+                        Text {
+                            id: totalPriceText
+                            text: paymentRect.formatPrice(Math.max(0, (root.basePrice * root.quantity) - root.discountValue)) + " đ"
+                            font.family: FontConfig.robotoBold
+                            font.bold: true; font.pixelSize: UiScaler.sp(40)
+                            color: "#D83B91"
+                            anchors.right: parent.right
+                        }
+                    }
+                }
+            }
+
+            Row {
+                id: paymentOptionsBtn
+                height: UiScaler.dp(180)
+                spacing: UiScaler.dp(20)
+
+                anchors {
+                    top: inforpayment.bottom
+                    topMargin: UiScaler.dp(20)
+                    horizontalCenter: inforpayment.horizontalCenter
+                }
+
+                AppButton {
+                    id: quickPaymentBtn
+                    objectName: "quickPayBtn"
+                    width: UiScaler.dp(168)
+                    height: UiScaler.dp(180)
+                    imageHeight: height
+                    imageWidth: width
+                    enabled: !paymentRect.voucherStartPending
+                    text: "Quick Payment"; textsize: UiScaler.sp(16)
+                    text2: "Many ways to pay"
+                    basetextcolor: "#293A9D"
+                    sourceImage: "../../assets/images/paymentBtnicon.png"
+                    btnText_verticalCenterOffset: UiScaler.dp(25)
+                    basecolor: "transparent"
+                    basecontains: "transparent"
+                    bordercolor: "transparent"
+                    shadow: "transparent"
+                    onClicked: { shutterStartOverlay.visible = true }
+                }
+
+                AppButton {
+                    objectName: "voucherBtn"
+                    width: UiScaler.dp(168)
+                    height: UiScaler.dp(180)
+                    imageHeight: height
+                    imageWidth: width
+                    enabled: !paymentRect.voucherStartPending
+                    text: "Voucher"; textsize: UiScaler.sp(16)
+                    text2: "Import your voucher"
+                    basetextcolor: "#293A9D"
+                    sourceImage: "../../assets/images/voucherBtnicon.png"
+                    btnText_verticalCenterOffset: UiScaler.dp(25)
+                    basecolor: "transparent"
+                    basecontains: "transparent"
+                    bordercolor: "transparent"
+                    shadow: "transparent"
+                    onClicked: {
+                        voucherOverlay.visible = true
+                    }
+                }
+            }
+
+            Text {
+                text: "STRESS_QUICK_PAY"
+                color: "transparent"
+                anchors.centerIn: quickPaymentBtn
+                z: 99
+            }
+
+            // Voucher Overlay
+            Rectangle {
+                id: voucherOverlay
+                objectName: "voucherOverlayScreen"
+                anchors.fill: parent
+                z: 3
+                Image {
+                    source: "../../assets/images/normal_background.png"
+                }
+
+                visible: false
+
+                onVisibleChanged: {
+                    KeyPadController.clearAll()
+                    invalidVoucherPopUp.visible = false
+                }
+
+                function showInvalidPopup(msg) {
+                    root.currentVoucherInfo = null
+                    root.discountValue = 0
+                    root.appliedVoucherCode = ""
+                    invalidVoucherPopUp.message = msg
+                    invalidVoucherPopUp.visible = true
+                    KeyPadController.clearAll()
+                }
+
+                AppButton {
+                    id: voucher_backBtn
+                    objectName: "voucherBackBtn"
+                    textsize: UiScaler.sp(18)
+                    width: UiScaler.dp(80)
+                    height: UiScaler.dp(80)
+                    baseradius: width/2
+                    sourceImage: "../../assets/images/backicon.png"
+                    basecolor: "#66FFFFFF"
+                    bordercolor: "white"
+                    baseborderwidth: 1.5
+                    shadow: "transparent"
+                    anchors { left: parent.left; top: parent.top; leftMargin: UiScaler.dp(40); topMargin: UiScaler.dp(40) }
+                    onClicked: voucherOverlay.visible = false
+                    z: 1
+                }
+
+                Text {
+                    id: voucherHeaderText
+                    anchors {
+                        top: parent.top
+                        horizontalCenter: voucherOverlay.horizontalCenter
+                        topMargin: UiScaler.dp(40)
+                    }
+                    font.family: FontConfig.robotoBold
+                    font.pixelSize: UiScaler.sp(36)
+                    text: "Import your voucher"
+                    color: "#293A9D"
+                    font.bold: true
+                    z: 4
+                }
+
+                Image {
+                    id: voucherHeaderUnderline
+                    width: voucherHeaderText.width + UiScaler.dp(30)
+                    height: UiScaler.dp(13)
+                    opacity: 0.7
+                    anchors {
+                        top: voucherHeaderText.bottom
+                        topMargin: UiScaler.dp(5)
+                        horizontalCenter: voucherHeaderText.horizontalCenter
+                    }
+                    source: "../../assets/images/underline.png"
+                    z: 4
+                }
+
+                NumPad {
+                    anchors.horizontalCenter: voucherOverlay.horizontalCenter
+                    anchors.top: voucherHeaderUnderline.bottom
+                    anchors.topMargin: UiScaler.dp(70)
+                }
+
+                Rectangle {
+                    id: invalidVoucherPopUp
+                    anchors.centerIn: parent
+                    width: UiScaler.dp(450)
+                    height: UiScaler.dp(200)
+                    color: "#f8f6f0"
+                    opacity: 0.8
+                    radius: UiScaler.dp(20)
+                    border.color: "purple"
+                    border.width: UiScaler.dp(2.5)
+                    z: 5
+                    visible: false
+                    property string message: "Your voucher code is wrong!"
+                    Text {
+                        id: firstVoucherInvalidText
+                        text: invalidVoucherPopUp.message
+                        font.pixelSize: UiScaler.sp(20)
+                        font.family: FontConfig.robotoBold
+                        font.bold: true
+                        color: "#D83B91"
+                        anchors.centerIn: parent
+                        anchors.verticalCenterOffset: -UiScaler.dp(12)
+                    }
+
+                    Text {
+                        text: "Click anywhere to continue"
+                        font.pixelSize: UiScaler.sp(18)
+                        font.family: FontConfig.robotoBold
+                        font.bold: true
+                        color: "#293A9D"
+                        anchors.horizontalCenter: invalidVoucherPopUp.horizontalCenter
+                        anchors.top: firstVoucherInvalidText.bottom
+                        anchors.topMargin: UiScaler.dp(15)
+                    }
+
+                    AppButton {
+                        objectName: "invalidVoucherButton"
+                        anchors.centerIn: parent
+                        width: root.width
+                        height: root.height
+                        basecolor: "transparent"
+                        basecontains: "transparent"
+                        shadow: "transparent"
+                        baseborderwidth: 0
+                        baseradius: 0
+                        onClicked: {
+                            invalidVoucherPopUp.visible = false
+                        }
+                    }
+                }
+
+                Connections {
+                    target: voucherManage
+                    function onVouchersChanged() {
+                        if (voucherManage.vouchers.length > 0) {
+                            var voucherInfo = voucherManage.vouchers[0]
+                            if (voucherInfo.beUsed !== undefined && voucherInfo.beUsed > 0) {
+                                root.currentVoucherInfo = voucherInfo
+                                root.discountValue = voucherInfo.infor.discountPercent * (root.basePrice * root.quantity) / 100
+                                root.appliedVoucherCode = voucherManage.lastCode
+                                voucherOverlay.visible = false
+                                paymentRect.voucherStartPending = true
+                                Countdown.startcount(paymentRect.voucherStartDelay)
+                            } else {
+                                voucherOverlay.showInvalidPopup("Your voucher code is wrong!")
+                            }
+                        }
+                    }
+                    function onVoucherNotFound() {
+                        voucherOverlay.showInvalidPopup("Your voucher code is wrong!")
+                    }
+                    function onErrorOccurred(errorMsg) {
+                        voucherOverlay.showInvalidPopup("Cannot connect to server!")
+                    }
+                }
+            }
+
+            Rectangle {
+                id: shutterStartOverlay
+                objectName: "shutterStartOverlay"
+                anchors.fill: parent
+                z: 3
+                visible: false
+                color: "black"
+
+                Text {
+                    id: shutterStartText1
+                    text: "Ready to shoot"
+                    font {
+                        family: FontConfig.robotoBold
+                        bold: true
+                        pixelSize: UiScaler.sp(100)
+                    }
+                    anchors {
+                        centerIn: parent
+                        verticalCenterOffset: -UiScaler.dp(100)
+                    }
+                    color: "white"
+                }
+
+                Text {
+                    id: shutterStartText2
+                    text: "Click the Start button to start shooting"
+                    font {
+                        family: FontConfig.robotoBold
+                        bold: false
+                        pixelSize: UiScaler.sp(35)
+                    }
+                    anchors {
+                        horizontalCenter: shutterStartText1.horizontalCenter
+                        top: shutterStartText1.bottom
+                        topMargin: UiScaler.dp(15)
+                    }
+                    color: "white"
+                }
+
+                AppButton {
+                    id: startShutterBtn
+                    objectName: "startShutterButton"
+                    width: UiScaler.dp(760)
+                    height: UiScaler.dp(144)
+                    baseradius: UiScaler.dp(72)
+                    anchors {
+                        horizontalCenter: shutterStartText1.horizontalCenter
+                        top: shutterStartText2.bottom
+                        topMargin: UiScaler.dp(30)
+                    }
+                    imageHeight: height
+                    imageWidth: width
+                    sourceImage: "../../assets/images/shutterBtn.png"
+                    text: "📷 Start"
+                    textsize: UiScaler.sp(48)
+                    basecolor: "transparent"
+                    basecontains: "transparent"
+                    bordercolor: "transparent"
+                    shadow: "transparent"
+                    onClicked: {
+                        stackscreen.replace(captureUI)
+                    }
+                }
+
+                Text {
+                    text: "STRESS_START_CAPTURE"
+                    color: "transparent"
+                    anchors.centerIn: startShutterBtn // Neo tọa độ vào nút Start
+                    z: 99
+                }
+            }
+
+            function formatPrice(value) {
+                var parts = Number(value).toString().split(".");
+                parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+                return parts.join(".");
+            }
+        }
+    }
+
+    Component {
+        id: captureUI
+
+        Rectangle {
+            anchors.fill: parent
+            Rectangle {
+                id: captureUI_background
+                anchors.fill: parent
+                color: "black"
+                z: 0
+            }
+
+            Rectangle {
+                id: processingOverlay
+                anchors.fill: capturePreview
+                color: "#B3000000"
+                visible: camLocal.isProcessing
+                z: 99
+
+                property int dotCount: 1
+
+                Timer {
+                    id: dotTimer
+                    interval: 500
+                    running: processingOverlay.visible
+                    repeat: true
+                    onTriggered: {
+                        processingOverlay.dotCount = (processingOverlay.dotCount % 3) + 1;
+                    }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    color: "white"
+                    font.pixelSize: UiScaler.sp(36)
+                    font.family: FontConfig.robotoBold
+                    font.bold: true
+                    text: "Preparing for next shot" + (processingOverlay.dotCount === 1 ? "." : (processingOverlay.dotCount === 2 ? ".." : "..."))
+                }
+            }
+
+            ListModel { id: leftPhotosModel }
+            ListModel { id: rightPhotosModel }
+
+            Component {
+                id: thumbnailDelegate
+                Item {
+                    // Kích thước lấy theo ThumbnailConfig (đã tính theo tỉ lệ của frame)
+                    width: ThumbnailConfig.baseW
+                    height: ThumbnailConfig.baseH
+
+                    // Wrapper chứa cả Image và Video để áp dụng chung Animation pop-up
+                    Item {
+                        id: contentWrapper
+                        anchors.fill: parent
+                        scale: 0.1
+                        opacity: 0.0
+
+                        Component.onCompleted: bubbleAnim.start()
+
+                        ParallelAnimation {
+                            id: bubbleAnim
+                            NumberAnimation {
+                                target: contentWrapper
+                                property: "scale"
+                                from: 0.1; to: 1.0; duration: 500
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 2.0
+                            }
+                            NumberAnimation {
+                                target: contentWrapper
+                                property: "opacity"
+                                from: 0.0; to: 1.0; duration: 300
+                            }
+                        }
+
+                        // Lớp 1: Ảnh tĩnh hiển thị ngay lập tức (Fallback)
+                        Image {
+                            id: thumbImg
+                            anchors.fill: parent
+                            source: model.photoUrl ? "image://thumbnail/" + model.photoUrl : ""
+                            fillMode: Image.PreserveAspectCrop
+                            clip: true
+                            sourceSize: Qt.size(width, height)
+                            asynchronous: true
+                            cache: false
+                            visible: true
+                        }
+                    }
+                }
+            }
+
+            Component.onCompleted: {
+                leftPhotosModel.clear()
+                rightPhotosModel.clear()
+                root.imagenumber = 0
+                videoProcessor.startRecording(camLocal)
+                // Chiều cao thumbnail giữ nguyên dp(101), chiều rộng tính theo tỉ lệ của frame
+                ThumbnailConfig.calculateThumbnailConfig(root.requiredShots,
+                                                         UiScaler.dp(101) * root.photoRatio,
+                                                         UiScaler.dp(101),
+                                                         root.height - UiScaler.dp(179)
+                                                         )
+                Countdown.startcount(root.autoCaptureCountdown)
+            }
+
+            Connections {
+                target: camLocal
+
+                function onReadyForNextShot() {
+                    if (root.imagenumber < root.requiredShots) {
+                        videoProcessor.startRecording(camLocal)
+                        Countdown.startcount(root.autoCaptureCountdown)
+                    } else {
+                        console.log("All shots captured!")
+                        stackscreen.replace(pickImageUI)
+                        Countdown.startcount(root.selectScreenSeconds)
+                    }
+                }
+
+                function onLastPhotoPathChanged() {
+                    var newPhotoUrl = camLocal.lastPhotoPath;
+                    if (newPhotoUrl !== "") {
+                        let temp = root.sessionPhotos.slice()
+                        temp.push(newPhotoUrl)
+
+                        if (leftPhotosModel.count < (root.requiredShots / 2)) {
+                            leftPhotosModel.append({ "photoUrl": newPhotoUrl, "videoUrl": "" })
+                        } else {
+                            rightPhotosModel.append({ "photoUrl": newPhotoUrl, "videoUrl": "" })
+                        }
+
+                        // Kết thúc luồng quay video ngắn với từng ảnh vừa chụp
+                        videoProcessor.stopRecording(newPhotoUrl)
+
+                        root.sessionPhotos = temp
+                    }
+                }
+            }
+
+            Connections {
+                target: videoProcessor
+                function onVideoSaved(videoPath) {
+                    var formattedUrl = videoPath;
+                    if (formattedUrl && !formattedUrl.startsWith("file://")) {
+                        formattedUrl = "file:///" + formattedUrl.replace(/\\/g, "/");
+                    }
+
+                    let tempV = root.sessionVideos.slice()
+                    tempV.push(formattedUrl)
+                    root.sessionVideos = tempV
+
+                    let totalSaved = tempV.length
+                    let half = root.requiredShots / 2
+
+                    if (totalSaved <= half) {
+                        let targetIdx = totalSaved - 1;
+                        if (targetIdx >= 0 && targetIdx < leftPhotosModel.count) {
+                            leftPhotosModel.setProperty(targetIdx, "videoUrl", formattedUrl)
+                        }
+                    } else {
+                        let targetIdx = totalSaved - half - 1;
+                        if (targetIdx >= 0 && targetIdx < rightPhotosModel.count) {
+                            rightPhotosModel.setProperty(targetIdx, "videoUrl", formattedUrl)
+                        }
+                    }
+                }
+            }
+
+            Image {
+                id: capturePreview
+                // Chiều cao giữ nguyên như cũ, chiều rộng theo tỉ lệ hole của từng loại frame
+                height: root.captureHeight
+                width: height * root.photoRatio
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -UiScaler.dp(20)
+                // Khi dùng camLocal thì link là image://liveLocal/view?
+                // Khi cùng camLocal (Canon) thì link là image://live/view?
+                source: "image://liveLocal/view?" + camLocal.liveViewImage
+                fillMode: Image.PreserveAspectCrop
+                sourceSize: Qt.size(width, height)
+                cache: false
+                visible: true
+                clip: true
+
+                Rectangle {
+                    id: shutterFlash
+                    anchors.fill: parent
+                    color: "#FFFFFF"
+                    opacity: 0.0
+                    z: 97
+
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: 250
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
+                Timer {
+                    id: flashTimer
+                    interval: 50
+                    repeat: false
+                    onTriggered: shutterFlash.opacity = 0.0
+                }
+            }
+
+            Text {
+                id: countImageText
+                anchors {
+                    top: capturePreview.top
+                    left: parent.left
+                    leftMargin: UiScaler.dp(60)
+                }
+                font {
+                    pixelSize: UiScaler.sp(16)
+                    family: FontConfig.robotoBold
+                    bold: false
+                }
+                text: "Shutter count:"
+                color: "white"
+            }
+
+            Text {
+                id: countImage
+                anchors {
+                    left: countImageText.left
+                    top: countImageText.bottom
+                    bottomMargin: UiScaler.dp(15)
+                }
+                font {
+                    pixelSize: UiScaler.dp(56)
+                    family: FontConfig.robotoBold
+                    bold: true
+                }
+                text: imagenumber
+                color: "#FFFFFF"
+                style: Text.Outline
+                styleColor: "#7E57C2"
+            }
+
+            Text {
+                id: baseCountImage
+                anchors {
+                    left: countImage.right
+                    bottom: countImage.bottom
+                }
+                font {
+                    pixelSize: UiScaler.sp(25)
+                    family: FontConfig.robotoBold
+                    bold: false
+                }
+                text: " / " + root.requiredShots
+                color: "#FFFFFF"
+                style: Text.Outline
+                styleColor: "#7E57C2"
+            }
+
+            Column {
+                id: leftThumbnails
+                width: ThumbnailConfig.baseW
+                spacing: UiScaler.dp(5)
+                anchors {
+                    left: parent.left
+                    leftMargin: UiScaler.dp(60)
+                    top: countImage.bottom
+                    topMargin: UiScaler.dp(10)
+                }
+                Repeater {
+                    model: leftPhotosModel
+                    delegate: thumbnailDelegate // Dùng chung Delegate
+                }
+            }
+
+
+            Column {
+                id: rightThumbnails
+                width: ThumbnailConfig.baseW
+                spacing: UiScaler.dp(5)
+                anchors {
+                    right: parent.right
+                    rightMargin: UiScaler.dp(60)
+                    top: countImageText.top
+                }
+                Repeater {
+                    model: rightPhotosModel
+                    delegate: thumbnailDelegate
+                }
+            }
+
+            Clockcountdown {
+                id: captureClockcountdown
+                enabled: stackscreen.currentItem === parent
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                z: 1
+            }
+
+            Connections {
+                target: Countdown
+                function onCountdown_finished() {
+                    shutterFlash.opacity = 1.0
+                    flashTimer.start()
+
+                    if(imagenumber < root.requiredShots) {
+                        imagenumber++
+                        camLocal.takePhoto()
+                    }
+                }
+            }
+
+            Connections {
+                target: root
+                function onSessionPhotosChanged() {
+                    if (root.sessionPhotos.length >= root.requiredShots) {
+                        stackscreen.replace(pickImageUI)
+                        Countdown.startcount(root.selectPhotoSeconds)
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: pickImageUI
+        Rectangle {
+            id: pickImageRect
+            anchors.fill: parent
+            Background { bsource: "../../assets/images/normal_background.png" }
+            Component.onCompleted: PhotoSlotModel.setupSlots(framecut)
+
+            Clockcountdown {
+                id: pickImageClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    stackscreen.replace(startUI)
+                }
+                z: 4
+            }
+
+            Text {
+                id: pickImageText
+                objectName: "pickImageHeader"
+                Accessible.role: Accessible.StaticText
+                Accessible.name: "Select your images"
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Select your images"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                width: pickImageText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: pickImageText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: pickImageText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            AppButton {
+                id: confirm_pickImage
+                objectName: "confirmPickImageButton"
+                textsize: UiScaler.sp(18); width: frameContainer.width; height: width * 57/300; text: "CONFIRM"
+                visible: PhotoSlotModel.isFull
+                basecolor: "transparent"
+                basecontains: "transparent"
+                bordercolor: "transparent"
+                shadow: "transparent"
+                sourceImage: "../../assets/images/shutterBtn.png"
+                imageHeight: height
+                imageWidth: width
+                anchors { horizontalCenter: frameContainer.horizontalCenter; top: frameContainer.bottom; topMargin: UiScaler.dp(10) }
+                onClicked: {
+                    finalPreviewFrame.clearFilterLayers();
+                    finalPreviewFrame.resetFilters();
+                    ImageProcessor.clearLayers();
+                    root.selectedFilterIndex = -1;
+                    stackscreen.replace(filterUI);
+                    Countdown.startcount(root.selectFilterSeconds);
+                }
+                z: 1
+
+                Text {
+                    text: "STRESS_CONFIRM_PICK"
+                    color: "transparent"
+                    anchors.centerIn: parent
+                }
+            }
+
+            // Giao diện Nằm ngang: Frame bên Phải, Chọn ảnh bên Trái
+            Rectangle {
+                id: frameContainer
+                width: UiScaler.dp(520); height: UiScaler.dp(780); color: "transparent"
+                anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: UiScaler.dp(10); right: parent.right; rightMargin: UiScaler.dp(32) }
+                FrameRenderer {
+                    id: frameRenderer
+                    anchors.fill: parent; slotModel: PhotoSlotModel
+                    backgroundSource: root.selectedFrameData ? root.selectedFrameData.background : ""
+                    overlaySource: root.selectedFrameData ? root.selectedFrameData.overlay : ""
+                }
+            }
+
+            // Box chọn ảnh (Nằm ngang)
+            Rectangle {
+                id: imageSelectorBox
+                anchors {
+                    right: frameContainer.left
+                    top: frameContainer.top
+                    rightMargin: UiScaler.dp(24)
+                    left: parent.left
+                    leftMargin: UiScaler.dp(32)
+                }
+                height: UiScaler.dp(490)
+                color: "transparent"
+
+                // ImageDisplay vuốt ngang
+                Rectangle {
+                    id: imageSelectFrame
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                    height: UiScaler.dp(470)
+                    color: "#66FFFFFF"; radius: UiScaler.dp(15); border.color: "white"; border.width: UiScaler.dp(2.5)
+
+                    Flickable {
+                        id: hFlick
+                        objectName: "hFlick"
+                        Accessible.role: Accessible.Group
+                        Accessible.name: "hFlick"
+                        anchors.fill: parent; anchors.margins: UiScaler.dp(20)
+                        contentWidth: hGrid.width; contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        clip: true
+
+                        Grid {
+                            id: hGrid
+                            // Multicut (framecut 9): 1 hàng, cuộn ngang. 4cut và 8cut: 2 hàng
+                            rows: framecut === 9 ? 1 : 2
+                            spacing: UiScaler.dp(20)
+                            anchors.verticalCenter: parent.verticalCenter
+                            Repeater {
+                                model: root.sessionPhotos
+                                delegate: Item {
+                                    objectName: "delegateToPick"
+                                    // Chiều cao cố định, chiều rộng theo tỉ lệ của từng loại frame
+                                    height: framecut === 9 ? (hFlick.height - UiScaler.dp(20)) : root.pickCellHeight
+                                    width: height * root.photoRatio
+                                    property string currentPath: modelData
+                                    property bool isSel: PhotoSlotModel.isSelected(currentPath)
+
+                                    Connections { target: PhotoSlotModel; function onSelectionChanged() { isSel = PhotoSlotModel.isSelected(currentPath); } }
+
+                                    // Ảnh được crop để vừa khung theo đúng tỉ lệ hole
+                                    Image {
+                                        anchors.fill: parent
+                                        source: "image://thumbnail/" + currentPath
+                                        fillMode: Image.PreserveAspectCrop
+                                        clip: true
+                                        asynchronous: true
+                                        sourceSize: Qt.size(width, height)
+                                    }
+
+                                    AppButton {
+                                        objectName: "imageDelegate"
+                                        anchors.fill: parent
+                                        basecolor: "transparent"
+                                        basecontains: "transparent"
+                                        bordercolor: "transparent"
+                                        shadow: "transparent"
+                                        onClicked: { if(!isSel) PhotoSlotModel.addPhoto(currentPath); }
+                                    }
+
+                                    // Màng đen mờ và dấu tick khi đã chọn
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: "#88000000"; visible: isSel; border.color: "#B197FC"; border.width: UiScaler.dp(4)
+                                        Text { anchors.centerIn: parent; text: "✓"; color: "#B197FC"; font.pixelSize: UiScaler.sp(60); font.bold: true }
+                                    }
+
+                                    Text {
+                                        text: "STRESS_IMG_" + index
+                                        color: "transparent"
+                                        anchors.centerIn: parent
+                                        z: 99
+                                        Accessible.role: Accessible.StaticText
+                                        Accessible.name: "STRESS_IMG_" + index
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                id: selectText1
+                anchors {
+                    top: imageSelectorBox.bottom
+                    right: imageSelectorBox.right
+                    rightMargin: UiScaler.dp(50)
+                    topMargin: UiScaler.dp(30)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(32)
+                text: "SELECTED"
+                color: "purple"
+                font.bold: true
+                z: 1
+            }
+
+            Text {
+                id: selectText2
+                anchors {
+                    top: selectText1.bottom
+                    left: selectText1.left
+                    topMargin: UiScaler.dp(5)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(60)
+                // 4cut: đếm theo cặp (0/4 ... 4/4), 8cut: 0/8 ... 8/8, multicut: 0/4 ... 4/4
+                text: PhotoSlotModel.selectedCount + " / " + PhotoSlotModel.pickCount
+                color: "black"
+                font.bold: true
+                z: 1
+            }
+
+        }
+    }
+
+    Component {
+        id: filterUI
+        Rectangle {
+            id: filterRect
+
+            property bool hasPreviewHost: true
+            Component.onCompleted: finalPreviewFrame.parent = finalPreviewContainer
+
+            Background { bsource: "../../assets/images/normal_background.png" }
+
+            QtObject {
+                id: filterProxy
+                function clearLayers() {
+                    finalPreviewFrame.clearFilterLayers();
+                    ImageProcessor.clearLayers();
+                }
+                function addLayer(hex, opac, mode) {
+                    finalPreviewFrame.addFilterLayer(hex, opac, mode);
+                    ImageProcessor.addLayer(hex, opac, mode);
+                }
+                function applyFilter() {
+                    finalPreviewFrame.applyFilters();
+                }
+                function resetToOriginal() {
+                    finalPreviewFrame.resetFilters();
+                    ImageProcessor.clearLayers();
+                }
+            }
+
+            AppButton {
+                id: filter_backBtn
+                objectName: "filterBackButton"
+                textsize: UiScaler.sp(18)
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                baseradius: width/2
+                sourceImage: "../../assets/images/backicon.png"
+                basecolor: "#66FFFFFF"
+                bordercolor: "white"
+                baseborderwidth: 1.5
+                shadow: "transparent"
+                anchors { left: parent.left; top: parent.top; leftMargin: UiScaler.dp(40); topMargin: UiScaler.dp(40) }
+                onClicked: {
+                    stackscreen.replace(pickImageUI)
+                    Clockcountdown.startcount(root.selectPhotoSeconds)
+                }
+                z: 1
+            }
+
+            Clockcountdown {
+                id: pickImageClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    stackscreen.replace(startUI)
+                }
+                z: 4
+            }
+
+            Text {
+                id: filterText
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Select your filter"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                id: filterTextUnderline
+                width: filterText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: filterText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: filterText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            RowLayout {
+                anchors {
+                    horizontalCenter: parent.horizontalCenter
+                    top: filterTextUnderline.bottom
+                    topMargin: UiScaler.dp(30)
+                    bottom: parent.bottom
+                    bottomMargin: UiScaler.dp(30)
+                }
+                spacing: UiScaler.dp(150)
+
+                // Khu vực Filter
+                FilterGrid {
+                    id: filterGrid
+                    Layout.alignment: Qt.AlignTop
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: UiScaler.dp(585)
+                    backendFilterObj: filterProxy // Trỏ vào proxy để truyền lệnh xuống
+                    Component.onCompleted: selectedIndex = root.selectedFilterIndex
+                    onSelectedIndexChanged: root.selectedFilterIndex = selectedIndex
+                }
+
+                // Màn hình Preview
+                Rectangle {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: UiScaler.dp(585)
+                    color: "#66FFFFFF"
+                    border.color: "white"
+                    border.width: UiScaler.dp(2)
+                    radius: UiScaler.dp(25)
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: UiScaler.dp(10)
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: UiScaler.dp(20)
+
+                        Rectangle {
+                            id: finalPreviewContainer
+                            Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                            Layout.preferredWidth: UiScaler.dp(480)
+                            Layout.preferredHeight: UiScaler.dp(720)
+                            color: "transparent"
+
+                            // Fake preview frame
+
+                        }
+
+                        AppButton {
+                            id: confirm_filterImage
+                            objectName: "confirmFilterButton"
+                            Layout.alignment: Qt.AlignHCenter
+                            textsize: UiScaler.sp(28)
+                            Layout.preferredWidth: finalPreviewContainer.width
+                            Layout.preferredHeight: Layout.preferredWidth * 57 / 300
+                            text: "CONFIRM"
+                            visible: true
+                            basecolor: "transparent"
+                            basecontains: "transparent"
+                            bordercolor: "transparent"
+                            shadow: "transparent"
+                            sourceImage: "../../assets/images/shutterBtn.png"
+                            imageHeight: height
+                            imageWidth: width
+                            // anchors { right: frameContainer.right; bottom: parent.bottom; bottomMargin: UiScaler.dp(20) }
+                            onClicked: {
+                                stackscreen.replace(finalUI);
+                                Countdown.startcount(root.previewSeconds);
+                            }
+
+                            Text {
+                                text: "STRESS_CONFIRM_FILTER"
+                                color: "transparent"
+                                anchors.centerIn: parent
+                            }
+                        }
+                    }
+
+                }
+            }
+
+        }
+    }
+
+    Component {
+        id: finalUI
+        Rectangle {
+            id: finalRect
+            anchors.fill: parent
+            property bool hasPreviewHost: true
+            Component.onCompleted: finalPreviewFrame.parent = finalPreviewContainer
+
+            Background { bsource: "../../assets/images/normal_background.png" }
+
+            property bool printDateChecked: false
+            property bool saveQRChecked: true
+            property bool isProcessing: false
+
+            property string pendingPrintPath: ""
+            property bool printStarted: false
+            property bool printProgressFinished: false
+
+            function tryStartPrint() {
+                if (pendingPrintPath !== "" && !printStarted) {
+                    printStarted = true;
+                    printer.testPrint(pendingPrintPath);
+
+                    var totalBase = root.basePrice * root.quantity;
+                    var finalPrice = Math.max(0, totalBase - root.discountValue);
+                    invoiceClient.submitInvoice(totalBase, finalPrice, root.appliedVoucherCode,
+                                                root.paymentQuickPayment, root.quantity);
+                }
+
+                if (!printStarted || !printProgressFinished)
+                    return;
+
+                root.appliedVoucherCode = "";
+                root.currentVoucherInfo = null;
+                ImageProcessor.resetData();
+                imagenumber = 0;
+                basePrice = 0;
+                quantity = 0;
+                discountValue = 0;
+                root.sessionVideos = [];
+                isProcessing = false;
+                PhotoSlotModel.clearAll();
+                stackscreen.replace(startUI);
+            }
+
+            AppButton {
+                id: final_backBtn
+                objectName: "finalBackButton"
+                textsize: UiScaler.sp(18)
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                baseradius: width/2
+                sourceImage: "../../assets/images/backicon.png"
+                basecolor: "#66FFFFFF"
+                bordercolor: "white"
+                baseborderwidth: 1.5
+                shadow: "transparent"
+                anchors {
+                    left: parent.left
+                    top: parent.top
+                    leftMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onClicked: {
+                    stackscreen.replace(filterUI)
+                    Clockcountdown.startcount(root.selectFilterSeconds)
+                }
+                z: 1
+                visible: !isProcessing
+            }
+
+            Clockcountdown {
+                id: finalClock
+
+                width: UiScaler.dp(80)
+                height: UiScaler.dp(80)
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: UiScaler.dp(40)
+                    topMargin: UiScaler.dp(40)
+                }
+                onFinishcount: {
+                    if (!isProcessing)
+                        stackscreen.replace(startUI);
+                }
+                z: 4
+            }
+
+            Text {
+                id: finalText
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                    topMargin: UiScaler.dp(40)
+                }
+                font.family: FontConfig.robotoBold
+                font.pixelSize: UiScaler.sp(36)
+                text: "Print your photos"
+                color: "#293A9D"
+                font.bold: true
+                z: 1
+            }
+
+            Image {
+                id: finalTextUnderline
+                width: finalText.width + UiScaler.dp(30)
+                height: UiScaler.dp(13)
+                opacity: 0.7
+                anchors {
+                    top: finalText.bottom
+                    topMargin: UiScaler.dp(5)
+                    horizontalCenter: finalText.horizontalCenter
+                }
+                source: "../../assets/images/underline.png"
+                z: 1
+            }
+
+            RowLayout {
+                anchors {
+                    horizontalCenter: parent.horizontalCenter
+                    left: parent.left
+                    leftMargin: UiScaler.dp(192)
+                    right: parent.right
+                    rightMargin: UiScaler.dp(192)
+                    top: finalTextUnderline.bottom
+                    topMargin: UiScaler.dp(20)
+                    bottom: parent.bottom
+                    bottomMargin: UiScaler.dp(20)
+                }
+                spacing: UiScaler.dp(50)
+
+                Rectangle {
+                    id: finalPreviewContainer
+                    Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: height * 2/3
+                    color: "transparent"
+                }
+
+                ColumnLayout {
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: UiScaler.dp(500)
+                    spacing: UiScaler.dp(20)
+
+                    Rectangle {
+                        id: qrBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: UiScaler.dp(320)
+                        color: "#66FFFFFF"
+                        radius: UiScaler.dp(40)
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: UiScaler.dp(10)
+
+                            Text {
+                                text: "Scan QR to download your images"
+                                font.family: FontConfig.robotoBold
+                                font.pixelSize: UiScaler.sp(28)
+                                font.bold: true
+                                color: "black"
+                                Layout.alignment: Qt.AlignHCenter
+                            }
+
+                            Image {
+                                source: ImageProcessor.qrImagePath !== "" ? ImageProcessor.qrImagePath : ""
+                                Layout.preferredWidth: UiScaler.dp(200)
+                                Layout.preferredHeight: UiScaler.dp(200)
+                                Layout.alignment: Qt.AlignHCenter
+                                fillMode: Image.PreserveAspectFit
+                            }
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        Rectangle {
+                            id: optionsBox
+                            anchors.fill: parent
+                            color: "#66FFFFFF"
+                            radius: UiScaler.dp(40)
+                            visible: !isProcessing
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: UiScaler.dp(30)
+                                spacing: UiScaler.dp(15)
+
+                                Text {
+                                    text: "Print Options"
+                                    font.pixelSize: UiScaler.sp(28)
+                                    font.bold: true
+                                    font.family: FontConfig.robotoBold
+                                    color: "black"
+                                    Layout.alignment: Qt.AlignHCenter
+                                }
+
+                                Item { height: UiScaler.dp(10) }
+
+                                RowLayout {
+                                    spacing: UiScaler.dp(15)
+
+                                    Rectangle {
+                                        width: UiScaler.dp(30)
+                                        height: UiScaler.dp(30)
+                                        border.color: "black"
+                                        border.width: 2
+                                        radius: UiScaler.dp(5)
+                                        color: saveQRChecked ? "#D53F8C" : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "✓"
+                                            color: "white"
+                                            visible: saveQRChecked
+                                            font.bold: true
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: saveQRChecked = !saveQRChecked
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Save Photos (QR)"
+                                        font.pixelSize: UiScaler.sp(22)
+                                        font.family: FontConfig.robotoBold
+                                        color: "black"
+                                    }
+                                }
+
+                                RowLayout {
+                                    spacing: UiScaler.dp(15)
+
+                                    Rectangle {
+                                        width: UiScaler.dp(30)
+                                        height: UiScaler.dp(30)
+                                        border.color: "black"
+                                        border.width: 2
+                                        radius: UiScaler.dp(5)
+                                        color: printDateChecked ? "#D53F8C" : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "✓"
+                                            color: "white"
+                                            visible: printDateChecked
+                                            font.bold: true
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: printDateChecked = !printDateChecked
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Print with Date"
+                                        font.pixelSize: UiScaler.sp(22)
+                                        font.family: FontConfig.robotoBold
+                                        color: "black"
+                                    }
+                                }
+
+                                AppButton {
+                                    objectName: "finalConfirmButton"
+                                    Layout.alignment: Qt.AlignHCenter
+                                    Layout.preferredWidth: UiScaler.dp(350)
+                                    Layout.preferredHeight: UiScaler.dp(60)
+                                    text: "CONFIRM"
+                                    textsize: UiScaler.sp(20)
+                                    basecolor: "transparent"
+                                    basecontains: "transparent"
+                                    bordercolor: "transparent"
+                                    shadow: "transparent"
+                                    sourceImage: "../../assets/images/shutterBtn.png"
+                                    imageHeight: height
+                                    imageWidth: width
+
+                                    onClicked: {
+                                        pendingPrintPath = "";
+                                        printStarted = false;
+                                        printProgressFinished = false;
+                                        isProcessing = true;
+                                        postHandler.startSession(root.sessionPhotos);
+
+                                        var finalVideoPath = backendFolderPath + "/session_video_" + new Date().getTime() + ".mp4";
+                                        videoProcessor.mergeVideos(root.sessionVideos, finalVideoPath);
+                                        ImageProcessor.processAndUpload(PhotoSlotModel, framecut,
+                                                                        root.selectedFrameData ? root.selectedFrameData.background : "",
+                                                                        root.selectedFrameData ? root.selectedFrameData.overlay : "",
+                                                                        printDateChecked, saveQRChecked);
+                                        printUIComponent.startProcessing();
+                                    }
+
+                                    Text {
+                                        text: "STRESS_CONFIRM_FINAL"
+                                        color: "transparent"
+                                        anchors.centerIn: parent
+                                    }
+                                }
+                            }
+                        }
+
+                        PrintingProcessing {
+                            id: printUIComponent
+                            anchors.fill: parent
+                            visible: isProcessing
+                            processingDurationMs: 10000
+                            photos: root.quantity
+                            printerImageSource: "../../assets/images/printer.png"
+
+                            onProcessingFinished: {
+                                finalRect.printProgressFinished = true;
+                                finalRect.tryStartPrint();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Connections {
+                target: ImageProcessor
+
+                function onPrintProcessCompleted(finalSavedPath) {
+                    finalRect.pendingPrintPath = finalSavedPath;
+                    finalRect.tryStartPrint();
+                }
+            }
+        }
+    }
+
+    InputPanel {
+        id: inputPanel
+        z: 99999
+        y: active ? parent.height - height : parent.height
+
+        anchors.left: parent.left
+        anchors.right: parent.right
+
+        Behavior on y {
+            NumberAnimation {
+                duration: 250
+                easing.type: Easing.InOutQuad
+            }
+        }
+    }
+
+}
+
+
+
